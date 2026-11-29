@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>video</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;transition:none!important;animation:none!important}
+html,body{background:#000;overflow:hidden;width:100%;height:100%}
+#frame{position:absolute;left:0;top:0;overflow:hidden;background:var(--bg);color:var(--fg);font-family:var(--font);transform-origin:0 0}
+.scene{position:absolute;left:0;top:0;width:100%;height:100%;display:none}
+.stage{position:absolute;overflow:hidden;border-radius:calc(16px*var(--u));background:var(--panel);box-shadow:0 calc(18px*var(--u)) calc(60px*var(--u)) rgba(0,0,0,.35)}
+.custom{position:absolute;overflow:hidden}
+.layer{position:absolute;left:0;top:0;transform-origin:0 0}
+.layer>img{display:block}
+.hl{position:absolute;display:none;border:calc(5px*var(--u)) solid var(--accent);border-radius:calc(12px*var(--u));box-shadow:0 0 calc(26px*var(--u)) var(--accent)}
+.chip{position:absolute;left:calc(20px*var(--u));top:calc(20px*var(--u));padding:calc(8px*var(--u)) calc(18px*var(--u));border-radius:999px;background:var(--accent);color:#fff;font-weight:700;font-size:calc(26px*var(--u));letter-spacing:.02em;z-index:2}
+.caption{position:absolute;display:flex;align-items:center;justify-content:center;text-align:center;font-size:calc(42px*var(--u));line-height:1.25;font-weight:600;z-index:5}
+.center{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 7%}
+.kicker{font-size:calc(30px*var(--u));color:var(--accent);font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:calc(24px*var(--u))}
+.title{font-size:calc(84px*var(--u));font-weight:800;line-height:1.08;letter-spacing:-.02em}
+.subtitle{font-size:calc(40px*var(--u));color:var(--muted);margin-top:calc(28px*var(--u));line-height:1.3}
+.footer{font-size:calc(30px*var(--u));color:var(--muted);margin-top:calc(44px*var(--u))}
+.list{list-style:none;margin-top:calc(40px*var(--u));text-align:left}
+.list li{font-size:calc(44px*var(--u));line-height:1.3;margin:calc(18px*var(--u)) 0;display:flex;gap:calc(22px*var(--u))}
+.list li::before{content:"";flex:none;width:calc(18px*var(--u));height:calc(18px*var(--u));margin-top:.45em;border-radius:50%;background:var(--accent)}
+.win-head{height:calc(56px*var(--u));display:flex;align-items:center;gap:calc(10px*var(--u));padding:0 calc(22px*var(--u));background:rgba(127,127,127,.08);border-bottom:1px solid rgba(127,127,127,.18);font-family:var(--mono);font-size:calc(24px*var(--u));color:var(--muted)}
+.dot{flex:none;width:calc(14px*var(--u));height:calc(14px*var(--u));border-radius:50%;background:#ff5f57}
+.dot:nth-child(2){background:#febc2e}.dot:nth-child(3){background:#28c840;margin-right:calc(12px*var(--u))}
+.mono{font-family:var(--mono);white-space:pre;padding:calc(24px*var(--u)) calc(30px*var(--u));line-height:1.45}
+.mono>div{padding:0 calc(12px*var(--u));border-radius:calc(6px*var(--u))}
+.add{color:var(--good);background:color-mix(in srgb,var(--good) 10%,transparent)}
+.del{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.good{color:var(--good)}.bad{color:var(--bad)}.muted{color:var(--muted)}
+.prompt{color:var(--accent)}
+.cursor{color:var(--accent)}
+</style>
+</head>
+<body>
+<div id="frame"></div>
+<script src="voice/timeline.js"></script>
+<script src="video.js"></script>
+<script>
+// Video engine: window.VIDEO (scenes) + window.TIMELINE (voice.mjs) -> window.__video.seek(t).
+// Every frame is a pure function of t, so render.mjs can step through it frame by frame.
+(function () {
+  const RENDER = !!window.__RENDER;
+  function fail(msg) {
+    window.__video = { error: msg };
+    document.body.innerHTML = '<pre style="color:#f66;font:20px monospace;padding:24px;white-space:pre-wrap">video: ' + msg + '</pre>';
+    throw new Error(msg);
+  }
+  const V = window.VIDEO, T = window.TIMELINE;
+  if (!V || !Array.isArray(V.scenes) || !V.scenes.length) fail('video.js must set window.VIDEO = { scenes: [...] }');
+  if (!T || !Array.isArray(T.lines)) fail('voice/timeline.js missing: run voice.mjs --out-dir <this folder>/voice');
+
+  const W = V.width || 1920, H = V.height || 1080, portrait = H > W;
+  const u = Math.min(W, H) / 1080;
+  const th = Object.assign({
+    bg: '#0e1116', panel: '#161b22', fg: '#f0f3f6', muted: '#9aa4b2',
+    accent: '#3b82f6', good: '#22c55e', bad: '#ef4444',
+    font: 'Inter, "Segoe UI", system-ui, -apple-system, sans-serif',
+    mono: '"JetBrains Mono", "SF Mono", Menlo, Consolas, monospace'
+  }, V.theme || {});
+  const frame = document.getElementById('frame');
+  frame.style.width = W + 'px'; frame.style.height = H + 'px';
+  for (const k in th) frame.style.setProperty('--' + k, th[k]);
+  frame.style.setProperty('--u', u);
+
+  // Layout: a stage for the product, a caption band under it. Portrait keeps content in the
+  // middle of the frame and off the right edge, where phone apps draw their own buttons.
+  const pad = Math.round(44 * u);
+  let STAGE, CAP, CENTER;
+  if (portrait) {
+    STAGE = { x: pad, y: Math.round(H * 0.12), w: W - 2 * pad, h: Math.round(H * 0.58) };
+    CAP = { x: pad, y: STAGE.y + STAGE.h + Math.round(16 * u), w: W - 2 * pad - Math.round(110 * u), h: Math.round(H * 0.12) };
+    CENTER = { x: 0, y: STAGE.y, w: W, h: STAGE.h };
+  } else {
+    const capH = Math.round(160 * u);
+    STAGE = { x: pad, y: pad, w: W - 2 * pad, h: H - pad - capH };
+    CAP = { x: pad, y: STAGE.y + STAGE.h, w: W - 2 * pad, h: capH };
+    CENTER = { x: 0, y: 0, w: W, h: CAP.y };
+  }
+
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const ease = x => (x = clamp(x), x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function el(tag, cls, parent, html) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  const box = (e, b) => Object.assign(e.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+  const loadImg = src => new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = () => rej(new Error('image failed to load: ' + src));
+    i.src = src;
+  });
+
+  // Scene timing: a scene starts just before its first line and runs until the next scene.
+  const L = {};
+  T.lines.forEach(l => { L[l.id] = l; });
+  const S = V.scenes;
+  S.forEach((s, i) => {
+    if (!Array.isArray(s.lines) || !s.lines.length) fail(`scene ${i} (${s.type}) needs lines: [ids]`);
+    s.lines.forEach(id => { if (!L[id]) fail(`scene ${i}: unknown line "${id}" (not in timeline)`); });
+    s.start = i === 0 ? 0 : Math.max(0, L[s.lines[0]].start - 0.12);
+    if (i && s.start <= S[i - 1].start) fail(`scene ${i} starts before scene ${i - 1}: keep scenes and their lines in script order`);
+    s.marks = [];
+  });
+  S.forEach((s, i) => { s.end = i < S.length - 1 ? S[i + 1].start : T.duration; s.dur = s.end - s.start; });
+
+  // A step reference: a line id (starts with that line) or a 0-1 fraction of the scene.
+  function when(s, ref, dflt) {
+    if (ref == null) ref = dflt;
+    if (typeof ref === 'string') {
+      if (!L[ref]) fail(`unknown line "${ref}" in a ${s.type} scene`);
+      return clamp(L[ref].start - s.start, 0, s.dur);
+    }
+    return clamp(ref) * s.dur;
+  }
+  const head = (st, title) => el('div', 'win-head', st, '<span class="dot"></span><span class="dot"></span><span class="dot"></span>' + esc(title || ''));
+  const monoSize = (rows, maxLen) => Math.min(34 * u, (STAGE.h - 56 * u - 56 * u) / (rows * 1.45), (STAGE.w - 110 * u) / (Math.max(1, maxLen) * 0.61));
+  const rects = h => (!h ? [] : typeof h[0] === 'number' ? [h] : h);
+  const revealTimes = (s, items) => items.map((it, i) =>
+    when(s, it.on, items.length === s.lines.length ? s.lines[i] : 0.1 + 0.6 * i / items.length));
+  function listInto(parent, s, items) {
+    const ul = el('ul', 'list', parent);
+    const lis = items.map(it => el('li', '', ul, '<span>' + esc(it.text) + '</span>'));
+    const ts = revealTimes(s, items);
+    return local => lis.forEach((li, i) => {
+      const k = ease((local - ts[i]) / 0.35);
+      li.style.opacity = k; li.style.transform = `translateY(${(1 - k) * 16 * u}px)`;
+    });
+  }
+  const norm = xs => (xs || []).map(x => typeof x === 'string' ? { text: x } : x);
+
+  const B = {
+    title(s, root) {
+      const c = el('div', 'center', root); box(c, CENTER);
+      const parts = [s.kicker && el('div', 'kicker', c, esc(s.kicker)), el('div', 'title', c, esc(s.title || '')),
+        s.subtitle && el('div', 'subtitle', c, esc(s.subtitle))].filter(Boolean);
+      return local => parts.forEach((p, i) => {
+        const k = ease((local - 0.1 - i * 0.18) / 0.6);
+        p.style.opacity = k; p.style.transform = `translateY(${(1 - k) * 24 * u}px)`;
+      });
+    },
+    end(s, root) {
+      const c = el('div', 'center', root); box(c, CENTER);
+      const t = el('div', 'title', c, esc(s.title || 'What is next'));
+      const up = listInto(c, s, norm(s.items));
+      const f = s.footer && el('div', 'footer', c, esc(s.footer));
+      return local => { t.style.opacity = ease(local / 0.5); up(local); if (f) f.style.opacity = ease((local - 0.6) / 0.5); };
+    },
+    bullets(s, root) {
+      const c = el('div', 'center', root); box(c, CENTER);
+      if (s.title) el('div', 'title', c, esc(s.title)).style.fontSize = 64 * u + 'px';
+      return listInto(c, s, norm(s.items));
+    },
+    async shot(s, root) {
+      const st = el('div', 'stage', root); box(st, STAGE);
+      const img = await loadImg(s.src);
+      const layer = el('div', 'layer', st); layer.appendChild(img);
+      if (s.label) el('div', 'chip', st, esc(s.label));
+      const iw = img.naturalWidth, ih = img.naturalHeight, dpr = s.dpr || V.dpr || 1;
+      const b = Math.min(STAGE.w / iw, STAGE.h / ih);
+      const sc = r => r.map(v => v * dpr);
+      const raw = s.steps || ((s.zoom || s.highlight) ? [{ on: s.on, zoom: s.zoom, highlight: s.highlight }] : []);
+      const steps = raw.map(p => ({
+        t: when(s, p.on, 0.2),
+        zoom: p.zoom === undefined ? undefined : (p.zoom ? sc(p.zoom) : null),
+        hl: p.highlight === undefined ? undefined : rects(p.highlight).map(sc)
+      })).sort((a, c) => a.t - c.t);
+      steps.forEach(p => s.marks.push({ t: p.t + 1.1, label: 'step' }));
+      const full = { z: 1, cx: iw / 2, cy: ih / 2 };
+      function view(r) {
+        if (!r) return full;
+        const [x, y, w, h] = r;
+        const z = clamp(Math.min(STAGE.w / (w * b * 1.35), STAGE.h / (h * b * 1.35)), 1, s.maxZoom || 2.5);
+        const k = b * z, hw = STAGE.w / (2 * k), hh = STAGE.h / (2 * k);
+        return { z, cx: iw > 2 * hw ? clamp(x + w / 2, hw, iw - hw) : iw / 2, cy: ih > 2 * hh ? clamp(y + h / 2, hh, ih - hh) : ih / 2 };
+      }
+      const pool = [];
+      return local => {
+        let v = full, hl = [], hlT = 0;
+        for (const p of steps) {
+          if (local < p.t) break;
+          if (p.zoom !== undefined) {
+            const g = view(p.zoom), k = ease((local - p.t) / 0.9);
+            v = { z: lerp(v.z, g.z, k), cx: lerp(v.cx, g.cx, k), cy: lerp(v.cy, g.cy, k) };
+          }
+          if (p.hl !== undefined) { hl = p.hl; hlT = p.t + (p.zoom ? 0.75 : 0); }
+        }
+        const k = b * v.z, tx = STAGE.w / 2 - v.cx * k, ty = STAGE.h / 2 - v.cy * k;
+        layer.style.transform = `translate(${tx}px,${ty}px) scale(${k})`;
+        const a = clamp((local - hlT) / 0.3);
+        while (pool.length < hl.length) pool.push(el('div', 'hl', st));
+        pool.forEach((d, i) => {
+          const r = hl[i];
+          if (!r || a <= 0) { d.style.display = 'none'; return; }
+          const g = 10 * u;
+          d.style.display = 'block'; d.style.opacity = a;
+          box(d, { x: tx + r[0] * k - g, y: ty + r[1] * k - g, w: r[2] * k + 2 * g, h: r[3] * k + 2 * g });
+        });
+      };
+    },
+    async compare(s, root) {
+      const imgs = await Promise.all([loadImg(s.before), loadImg(s.after)]);
+      const labels = s.labels || ['Before', 'After'], gap = 28 * u;
+      const halves = portrait
+        ? [{ x: STAGE.x, y: STAGE.y, w: STAGE.w, h: (STAGE.h - gap) / 2 }, { x: STAGE.x, y: STAGE.y + (STAGE.h + gap) / 2, w: STAGE.w, h: (STAGE.h - gap) / 2 }]
+        : [{ x: STAGE.x, y: STAGE.y, w: (STAGE.w - gap) / 2, h: STAGE.h }, { x: STAGE.x + (STAGE.w + gap) / 2, y: STAGE.y, w: (STAGE.w - gap) / 2, h: STAGE.h }];
+      const panes = imgs.map((img, i) => {
+        const a = halves[i], k = Math.min(a.w / img.naturalWidth, a.h / img.naturalHeight);
+        const w = img.naturalWidth * k, h = img.naturalHeight * k;
+        const st = el('div', 'stage', root); box(st, { x: a.x + (a.w - w) / 2, y: a.y + (a.h - h) / 2, w, h });
+        Object.assign(img.style, { width: w + 'px', height: h + 'px', display: 'block' });
+        st.appendChild(img);
+        const chip = el('div', 'chip', st, esc(labels[i]));
+        if (i === 0) chip.style.background = 'var(--muted)';
+        return st;
+      });
+      const tr = when(s, s.revealOn, 0);
+      if (tr > 0) s.marks.push({ t: tr + 0.6, label: 'after' });
+      return local => { panes[1].style.opacity = clamp((local - tr) / 0.35); };
+    },
+    code(s, root) {
+      const st = el('div', 'stage', root); box(st, STAGE); head(st, s.title);
+      const lines = s.lines || [];
+      const body = el('div', 'mono', st);
+      body.style.fontSize = monoSize(lines.length, Math.max(...lines.map(l => l.length))) + 'px';
+      const hot = new Set(s.highlight || []);
+      const rows = lines.map((l, i) => el('div', l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '', body, esc(l) || ' '));
+      const th0 = when(s, s.highlightOn, 0.25);
+      if (hot.size) s.marks.push({ t: th0 + 0.5, label: 'highlight' });
+      return local => {
+        const a = hot.size ? clamp((local - th0) / 0.3) : 0;
+        rows.forEach((r, i) => {
+          r.style.opacity = hot.has(i) ? 1 : lerp(1, 0.4, a);
+          r.style.boxShadow = hot.has(i) && a > 0 ? `inset ${5 * u}px 0 0 var(--accent)` : 'none';
+        });
+      };
+    },
+    terminal(s, root) {
+      const st = el('div', 'stage', root); box(st, STAGE); head(st, s.title || 'terminal');
+      const out = norm(s.output);
+      const cmd = s.command || '';
+      const body = el('div', 'mono', st);
+      body.style.fontSize = monoSize(out.length + 1, Math.max(cmd.length + 2, ...out.map(o => o.text.length))) + 'px';
+      const cmdRow = cmd ? el('div', '', body) : null;
+      const rows = out.map(o => el('div', o.tone || '', body, esc(o.text) || ' '));
+      const typeEnd = cmd ? 0.25 + Math.min(1.4, cmd.length * 0.035, s.dur * 0.3) : 0;
+      const span = Math.max(0.3, Math.min(s.dur * 0.45, rows.length * 0.12));
+      return local => {
+        if (cmdRow) {
+          const k = clamp((local - 0.25) / (typeEnd - 0.25));
+          cmdRow.innerHTML = '<span class="prompt">$ </span>' + esc(cmd.slice(0, Math.round(cmd.length * k))) + (k < 1 ? '<span class="cursor">▍</span>' : '');
+        }
+        rows.forEach((r, i) => { r.style.visibility = local >= typeEnd + 0.2 + span * i / Math.max(1, rows.length) ? 'visible' : 'hidden'; });
+      };
+    },
+    async clip(s, root) {
+      const v = document.createElement('video');
+      v.muted = true; v.preload = 'auto'; v.playsInline = true;
+      await new Promise((res, rej) => {
+        v.onloadeddata = res;
+        v.onerror = () => rej(new Error('clip failed to load (use webm): ' + s.src));
+        v.src = s.src;
+      });
+      const k = Math.min(STAGE.w / v.videoWidth, STAGE.h / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k;
+      const st = el('div', 'stage', root); box(st, { x: STAGE.x + (STAGE.w - w) / 2, y: STAGE.y + (STAGE.h - h) / 2, w, h });
+      Object.assign(v.style, { width: w + 'px', height: h + 'px', display: 'block' });
+      st.appendChild(v);
+      if (s.label) el('div', 'chip', st, esc(s.label));
+      return local => {
+        const t = Math.min((s.from || 0) + local * (s.rate || 1), v.duration - 0.04);
+        if (Math.abs(v.currentTime - t) < 0.001) return;
+        return new Promise(res => { v.onseeked = () => res(); v.currentTime = t; });
+      };
+    },
+    html(s, root) {
+      const c = el('div', s.panel === false ? 'custom' : 'stage', root);
+      box(c, s.full ? { x: 0, y: 0, w: W, h: H } : STAGE);
+      c.innerHTML = s.html || '';
+      if (s.css) el('style', '', document.head, s.css);
+      return local => s.update && s.update(local, s.dur, c);
+    }
+  };
+
+  const roots = S.map(() => el('div', 'scene', frame));
+  const capEl = el('div', 'caption', frame); box(capEl, CAP);
+  const capSpan = el('span', '', capEl);
+  const spoken = T.lines.filter(l => !l.silent && l.text);
+  function caption(t) {
+    if (V.captions === false) { capEl.style.display = 'none'; return; }
+    const l = spoken.find(x => t >= x.start - 0.1 && t < x.slotEnd);
+    capEl.style.opacity = l ? clamp((t - l.start + 0.1) / 0.15) : 0;
+    if (l && capSpan.textContent !== l.text) capSpan.textContent = l.text;
+  }
+
+  const ups = [];
+  const ready = Promise.all(S.map(async (s, i) => {
+    const f = B[s.type];
+    if (!f) throw new Error(`scene ${i}: unknown type "${s.type}" (title, shot, compare, code, terminal, bullets, clip, html, end)`);
+    ups[i] = await f(s, roots[i]);
+  })).then(() => document.fonts.ready).then(() => true);
+  ready.catch(e => fail(e.message || String(e)));
+
+  let last = -1;
+  function seek(t) {
+    t = clamp(t, 0, T.duration - 1e-6);
+    let i = 0;
+    while (i < S.length - 1 && t >= S[i + 1].start) i++;
+    if (i !== last) { roots.forEach((r, j) => { r.style.display = j === i ? 'block' : 'none'; }); last = i; }
+    const local = t - S[i].start;
+    roots[i].style.opacity = i === 0 ? 1 : clamp(local / 0.2);
+    caption(t);
+    return Promise.resolve(ups[i] && ups[i](local)).then(() => true);
+  }
+  // QA stills: just after each cut, each zoom/highlight landing, and just before each cut.
+  function marks() {
+    const m = [];
+    S.forEach((s, i) => {
+      m.push({ t: s.start + Math.min(0.4, s.dur / 3), label: `${i}-${s.type}-in` });
+      s.marks.forEach(x => m.push({ t: s.start + x.t, label: `${i}-${s.type}-${x.label}` }));
+      m.push({ t: s.end - Math.min(0.15, s.dur / 4), label: `${i}-${s.type}-out` });
+    });
+    return m.filter(x => x.t < T.duration).sort((a, b) => a.t - b.t)
+      .filter((x, i, a) => !i || x.t - a[i - 1].t > 0.25);
+  }
+  function poster() {
+    if (typeof V.poster === 'number') return V.poster;
+    const s = S.find(x => x.type === 'shot' && x.marks.length) || S.find(x => x.type !== 'title') || S[0];
+    return s.marks.length ? s.start + s.marks[0].t + 0.4 : s.start + s.dur / 2;
+  }
+  window.__video = { width: W, height: H, duration: T.duration, ready, seek, marks, poster };
+
+  // Preview in a normal browser: Space play/pause (with voice), Left/Right seek 2 s, #t=12.5 to jump.
+  if (!RENDER) ready.then(() => {
+    const fit = () => {
+      const k = Math.min(innerWidth / W, innerHeight / H);
+      frame.style.transform = `translate(${(innerWidth - W * k) / 2}px,${(innerHeight - H * k) / 2}px) scale(${k})`;
+    };
+    fit(); addEventListener('resize', fit);
+    const audio = new Audio(V.audio || 'voice/voice.wav');
+    let useAudio = true; audio.onerror = () => { useAudio = false; };
+    let t = parseFloat((location.hash.match(/t=([\d.]+)/) || [])[1] || 0), playing = false, t0 = 0, wall = 0;
+    seek(t);
+    function tick(now) {
+      if (!playing) return;
+      t = useAudio ? audio.currentTime : t0 + (now - wall) / 1000;
+      if (t >= T.duration) { playing = false; audio.pause(); }
+      seek(t).then(() => requestAnimationFrame(tick));
+    }
+    addEventListener('keydown', e => {
+      if (e.code === 'Space') {
+        e.preventDefault(); playing = !playing;
+        if (playing) {
+          t0 = t; wall = performance.now();
+          if (useAudio) { audio.currentTime = t; audio.play().catch(() => { useAudio = false; }); }
+          requestAnimationFrame(tick);
+        } else audio.pause();
+      } else if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+        t = clamp(t + (e.code === 'ArrowRight' ? 2 : -2), 0, T.duration);
+        t0 = t; wall = performance.now(); audio.currentTime = t;
+        if (!playing) seek(t);
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>

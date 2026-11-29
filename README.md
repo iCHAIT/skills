@@ -33,9 +33,12 @@ here. `setup.sh` is what picks up a newly added skill, so just run both.
 | `implement` | Build a ticket: TDD, lint, tests, review, commit. |
 | `tdd` | The red/green method: seams, good tests, anti-patterns. |
 | `ralph-report` | Post-run report built from git, not the agent's claims. |
+| `pr` | PR body template: Summary visual, before/after Evidence, Merge Danger (door + blast radius). |
 | `pr-review` | Review a GitHub PR; real blockers only. Needs `gh`. |
 | `ranger` | One-time codebase survey -> the standard `docs/` set. Maps only what it can cite; judgment headings left for you. |
 | `refine` | Session-end `docs/` pass: delete what's finished, fold in what's new, hold the file budget. |
+| `retro` | Session retrospective: suggest environment fixes (checks, nav pointers, steering cleanup). |
+| `video` | Narrated explainer MP4 of a session's work for someone who wasn't there: real captures, captions, local TTS. Needs node, ffmpeg, Playwright; uv for Kokoro. |
 
 Flow: `/to-spec` -> `/to-tickets` -> build -> `/ralph-report`. Build is either
 `/implement` by hand or an autonomous loop over the tickets (see ralph-loop,
