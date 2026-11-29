@@ -348,7 +348,11 @@ html,body{background:#000;overflow:hidden;width:100%;height:100%}
     fit(); addEventListener('resize', fit);
     const audio = new Audio(V.audio || 'voice/voice.wav');
     let useAudio = true; audio.onerror = () => { useAudio = false; };
-    let t = parseFloat((location.hash.match(/t=([\d.]+)/) || [])[1] || 0), playing = false, t0 = 0, wall = 0;
+    // No #t: open on a settled frame (t=0 is mid-fade, so blank) and start from 0 on the first Space.
+    const hashT = (location.hash.match(/t=([\d.]+)/) || [])[1];
+    let fresh = hashT == null, t = fresh ? Math.min(1.2, T.duration) : parseFloat(hashT), playing = false, t0 = 0, wall = 0;
+    const hint = el('div', '', document.body, 'Space play/pause &middot; &larr;/&rarr; seek 2s');
+    Object.assign(hint.style, { position: 'fixed', left: '50%', bottom: '12px', transform: 'translateX(-50%)', font: '13px system-ui', color: '#fff', background: 'rgba(0,0,0,.6)', padding: '6px 12px', borderRadius: '999px', zIndex: 10 });
     seek(t);
     function tick(now) {
       if (!playing) return;
@@ -357,8 +361,10 @@ html,body{background:#000;overflow:hidden;width:100%;height:100%}
       seek(t).then(() => requestAnimationFrame(tick));
     }
     addEventListener('keydown', e => {
+      hint.style.display = 'none';
       if (e.code === 'Space') {
         e.preventDefault(); playing = !playing;
+        if (fresh) { fresh = false; t = 0; }
         if (playing) {
           t0 = t; wall = performance.now();
           if (useAudio) { audio.currentTime = t; audio.play().catch(() => { useAudio = false; }); }
